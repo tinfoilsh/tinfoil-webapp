@@ -126,6 +126,7 @@ describe('Clerk privacy configuration', () => {
     const asset = readFileSync(resolve(process.cwd(), 'public/js/plausible.js'))
     const digest = createHash('sha384').update(asset).digest('base64')
     expect(analyticsScripts[0]).toMatchObject({
+      'data-paths': '/signin,/signup',
       integrity: `sha384-${digest}`,
       crossOrigin: 'anonymous',
     })

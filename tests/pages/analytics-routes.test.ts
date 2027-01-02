@@ -15,8 +15,13 @@ describe('analyticsExcluded', () => {
     '/project/p1/chat',
     '/project/p1/chat/c1',
     '/connectors/callback?code=c&state=s',
+    '/sso-callback',
+    '/projects',
+    '/harness-docs',
+    '/no-such-page',
+    '/signin/private',
   ])('excludes %s', (path) => expect(analyticsExcluded(path)).toBe(true))
-  it.each(['/projects', '/signin', '/harness-docs', '/no-such-page'])(
+  it.each(['/signin', '/signup/', '/signin?redirect_url=/chat/id'])(
     'tracks %s',
     (path) => expect(analyticsExcluded(path)).toBe(false),
   )

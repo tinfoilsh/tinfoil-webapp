@@ -1,3 +1,4 @@
+import { ANALYTICS_PATHS } from '@/utils/analytics-routes'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -51,6 +52,7 @@ function loadPlausible(url: string, referrer = '') {
       getAttribute: (name: string) => {
         if (name === 'data-api') return 'https://plausible.io/api/event'
         if (name === 'data-domain') return 'chat.tinfoil.sh'
+        if (name === 'data-paths') return ANALYTICS_PATHS.join(',')
         return null
       },
       src: 'https://chat.tinfoil.sh/js/plausible.js',
@@ -114,41 +116,37 @@ describe('Plausible analytics', () => {
     expect(analytics.fetchMock).not.toHaveBeenCalled()
   })
 
-  it.each(['/chat/local/chat-id', '/newchat/', '/project/project-id/'])(
-    'stops sending events after navigating to %s',
-    (privatePath) => {
-      const analytics = loadPlausible('https://chat.tinfoil.sh/signin')
-      expect(analytics.fetchMock).toHaveBeenCalledTimes(1)
-
-      analytics.plausible('Sign In Viewed')
-      expect(analytics.fetchMock).toHaveBeenCalledTimes(2)
-      navigateTo(analytics, '/signup')
-      expect(
-        analytics.fetchMock.mock.calls.map(
-          ([, request]) => JSON.parse(request.body).n,
-        ),
-      ).toEqual(['pageview', 'Sign In Viewed', 'engagement', 'pageview'])
-      expect(
-        JSON.parse(analytics.fetchMock.mock.calls[3][1].body),
-      ).toMatchObject({
-        n: 'pageview',
-        u: 'https://chat.tinfoil.sh/signup',
-      })
-
-      navigateTo(analytics, privatePath)
-      analytics.plausible('Chat Viewed')
-
-      expect(analytics.fetchMock).toHaveBeenCalledTimes(4)
-    },
-  )
-
-  it('continues sending pageviews from non-share routes', () => {
-    const analytics = loadPlausible('https://chat.tinfoil.sh/shared')
-
+  it.each([
+    '/chat/local/chat-id',
+    '/newchat/',
+    '/project/project-id/',
+    '/connectors/callback',
+    '/documents/private-name',
+  ])('stops sending events after navigating to %s', (privatePath) => {
+    const analytics = loadPlausible('https://chat.tinfoil.sh/signin')
     expect(analytics.fetchMock).toHaveBeenCalledTimes(1)
-    const request = analytics.fetchMock.mock.calls[0][1]
-    const body = JSON.parse(String(request.body)) as { u: string }
-    expect(body.u).toBe('https://chat.tinfoil.sh/shared')
+
+    analytics.plausible('private event')
+    expect(analytics.fetchMock).toHaveBeenCalledTimes(1)
+    navigateTo(analytics, '/signup')
+    const sent = analytics.fetchMock.mock.calls.map(([, request]) =>
+      JSON.parse(request.body),
+    )
+    expect(sent.map(({ n }) => n)).toEqual([
+      'pageview',
+      'engagement',
+      'pageview',
+    ])
+    expect(sent[2].u).toBe('https://chat.tinfoil.sh/signup')
+
+    navigateTo(analytics, privatePath)
+    analytics.plausible('pageview')
+    expect(analytics.fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('ignores unknown routes even if the script is already loaded', () => {
+    const analytics = loadPlausible('https://chat.tinfoil.sh/shared')
+    expect(analytics.fetchMock).not.toHaveBeenCalled()
   })
 
   it('reports only the origin and path, never the query or hash', () => {
@@ -162,14 +160,21 @@ describe('Plausible analytics', () => {
     expect(body.u).toBe('https://chat.tinfoil.sh/signin')
   })
 
-  it('strips the query and hash from the referrer as well', () => {
+  it('sends no referrer or custom metadata with a public pageview', () => {
     const analytics = loadPlausible(
       'https://chat.tinfoil.sh/signin',
-      'https://chat.tinfoil.sh/newchat?q=private+prompt#send=c2VjcmV0',
+      'https://chat.tinfoil.sh/project/private/chat/id?q=private#send=c2VjcmV0',
     )
 
-    const request = analytics.fetchMock.mock.calls[0][1]
-    const body = JSON.parse(String(request.body)) as { r: string | null }
-    expect(body.r).toBe('https://chat.tinfoil.sh/newchat')
+    analytics.plausible('pageview', {
+      props: { title: 'private' },
+      meta: { filename: 'private.pdf' },
+    })
+    expect(analytics.fetchMock.mock.calls.length).toBeGreaterThan(1)
+    for (const [, request] of analytics.fetchMock.mock.calls) {
+      expect(request.referrerPolicy).toBe('no-referrer')
+      expect(request.credentials).toBe('omit')
+      expect(request.body).not.toContain('private')
+    }
   })
 })

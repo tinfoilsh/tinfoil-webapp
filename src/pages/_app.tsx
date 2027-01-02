@@ -8,7 +8,7 @@ import { HarnessProvider } from '@/services/harness/provider'
 import { useReloadWhenUpdated } from '@/services/reload-when-updated'
 import '@/styles/globals.css'
 import '@/styles/tailwind.css'
-import { analyticsExcluded } from '@/utils/analytics-routes'
+import { ANALYTICS_PATHS, analyticsExcluded } from '@/utils/analytics-routes'
 import { migrateStorageKeys } from '@/utils/storage-migration'
 import { Clerk } from '@clerk/clerk-js/no-rhc'
 import { ClerkProvider } from '@clerk/react'
@@ -294,9 +294,10 @@ export default function App({ Component, pageProps, router }: AppProps) {
         <Script
           defer
           data-domain="chat.tinfoil.sh"
+          data-paths={ANALYTICS_PATHS.join(',')}
           data-api="https://plausible.io/api/event"
           src="/js/plausible.js"
-          integrity="sha384-fudncJGYxMWrIp6SRjqw+6cbs0dPVAlH8D+nlFvBzI2DRQcFFJU5Tprwi0gNGa9q"
+          integrity="sha384-0hf0sA4K4BkuDh7VpZNFqmPWBuc191zKnGMQJO7P2Eve69ziCmQeNX+9l0cGhh5j"
           crossOrigin="anonymous"
           strategy="afterInteractive"
         />
