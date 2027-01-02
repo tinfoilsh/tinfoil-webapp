@@ -28,6 +28,8 @@ file="plausible.js"
 #   - k(): reduce document.referrer to origin + pathname before sending as b.r
 # The stock script is downloaded to plausible.upstream.js so the edits can be
 # ported with a diff instead of overwriting the customized file.
+# The requirements in README.md supersede the examples above, including the
+# route checks and the removal of referrers from both requests and payloads.
 download_target="plausible.upstream.js"
 
 # Download to a temp file and move into place only on success, so a failed
@@ -47,9 +49,10 @@ echo ""
 echo "Next steps:"
 echo "1. Port the upstream changes into ${file} by hand:"
 echo "     diff ${download_target} ${file}"
-echo "   keeping the local privacy edits listed at the top of this script."
+echo "   Preserve the data-paths allowlist and omit referrers and custom data."
+echo "   See public/js/README.md for the full requirements."
 echo "2. Delete ${download_target} once ported."
 echo "3. Recompute the SRI hash and update src/pages/_app.tsx:"
 echo "     openssl dgst -sha384 -binary ${file} | openssl base64 -A"
-echo "4. Run: npx vitest run tests/pages/plausible-analytics.test.ts"
+echo "4. Run: npx vitest run tests/pages/analytics-routes.test.ts tests/pages/plausible-analytics.test.ts tests/pages/clerk-privacy.test.tsx"
 echo -e "   ${YELLOW}It fails until the privacy edits and SRI hash are both in place.${NC}"

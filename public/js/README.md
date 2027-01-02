@@ -7,12 +7,13 @@ Locally hosted copy of the Plausible Analytics script, served from our own origi
 `plausible.js` is not a verbatim copy of upstream. It carries privacy edits that
 keep user content out of analytics:
 
-- `x()` suppresses all events on `/` and `/newchat`, and on `/chat`, `/share`,
-  `/project` and their subpaths. These URLs can carry prompts, chat IDs, project
-  IDs, or share keys.
-- `b.u` (and the engagement baseline `l`) report `location.origin + location.pathname`,
-  never the full `href`, so query strings and fragments are dropped.
-- `k()` reduces `document.referrer` to origin + pathname before it is sent as `b.r`.
+- Only routes in [`ANALYTICS_PATHS`](../../src/utils/analytics-routes.ts) opt in.
+  The page passes these paths to the script in `data-paths`. Check the current
+  path before sending each pageview or engagement event, including after navigation.
+  Missing or empty `data-paths` disables reporting.
+- Send only the origin and pathname for the page URL. Omit the referrer,
+  custom events, properties, and metadata.
+- Use `credentials: 'omit'` and `referrerPolicy: 'no-referrer'` for event requests.
 
 `tests/pages/plausible-analytics.test.ts` asserts each of these.
 `tests/pages/clerk-privacy.test.tsx` checks that the rendered SRI hash in
@@ -36,5 +37,5 @@ The script downloads the current upstream to `public/js/plausible.upstream.js`
    ```bash
    openssl dgst -sha384 -binary public/js/plausible.js | openssl base64 -A
    ```
-4. Run `npx vitest run tests/pages/plausible-analytics.test.ts tests/pages/clerk-privacy.test.tsx`. It fails until both
+4. Run `npx vitest run tests/pages/analytics-routes.test.ts tests/pages/plausible-analytics.test.ts tests/pages/clerk-privacy.test.tsx`. It fails until both
    the local edits and the SRI hash are in place.
